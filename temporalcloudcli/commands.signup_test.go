@@ -122,7 +122,7 @@ func TestSignupResultStatus(t *testing.T) {
 		_, err := temporalcloudcli.SignupResultStatus(signupRejection(t, onboarding.ReasonTrialSignupCancelled))
 		var friendly temporalcloudcli.FriendlyError
 		require.ErrorAs(t, err, &friendly)
-		assert.Equal(t, "your sign-up was cancelled; contact Temporal support", friendly.FriendlyError())
+		assert.Equal(t, "Your sign-up was cancelled. Contact Temporal support.", friendly.FriendlyError())
 	})
 
 	t.Run("other errors are returned unchanged", func(t *testing.T) {
@@ -130,4 +130,36 @@ func TestSignupResultStatus(t *testing.T) {
 		_, err := temporalcloudcli.SignupResultStatus(waitErr)
 		assert.Equal(t, waitErr, err)
 	})
+}
+
+func TestSignupEmailVerificationRequired(t *testing.T) {
+	loginErr := &temporalcloudcli.AuthorizationError{Code: "access_denied", Description: "verify_email"}
+	tests := []struct {
+		name     string
+		email    string
+		expected string
+	}{
+		{
+			name:     "without email",
+			expected: "temporal cloud signup --login-method password --resume",
+		},
+		{
+			name:     "with email",
+			email:    "you@example.com",
+			expected: "temporal cloud signup --login-method password --email you@example.com --resume",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := &temporalcloudcli.CloudSignupCommand{Email: tt.email}
+			status, next, err := temporalcloudcli.SignupEmailVerificationRequired(cmd, loginErr)
+			assert.Equal(t, "email_verification_required", status)
+			assert.Equal(t, tt.expected, next)
+
+			var friendly temporalcloudcli.FriendlyError
+			require.ErrorAs(t, err, &friendly)
+			assert.Equal(t, "Verify your email using the link we sent you, then run `"+tt.expected+"`.", friendly.FriendlyError())
+			assert.ErrorIs(t, err, loginErr)
+		})
+	}
 }
