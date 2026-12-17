@@ -25,7 +25,7 @@ func (c *CloudSignupCommand) run(cctx *CommandContext, _ []string) error {
 	if c.LoginMethod.Value == "" && !c.Resume {
 		// Stderr, so JSON on stdout stays parseable and agents still see the hint.
 		fmt.Fprintln(cctx.Options.Stderr,
-			"No --login-method set: choose one in the browser, or pass `--login-method google|microsoft|password`.")
+			"No login method set: choose one in the browser, or pass `--login-method google|microsoft|password`.")
 	}
 	token, err := Login(cctx, oauthConfig, !c.Parent.DisablePopUp, c.authorizeParams()...)
 	if authErr, ok := errors.AsType[*AuthorizationError](err); ok && authErr.IsEmailNotVerified() {
