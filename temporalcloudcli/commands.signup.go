@@ -25,9 +25,19 @@ func (c *CloudSignupCommand) run(cctx *CommandContext, _ []string) error {
 	if c.LoginMethod.Value == "" && !c.Resume {
 		// Stderr, so JSON on stdout stays parseable and agents still see the hint.
 		fmt.Fprintln(cctx.Options.Stderr,
-			"No --login-method set: choose one in the browser, or pass --login-method google|microsoft|password.")
+			"No --login-method set: choose one in the browser, or pass `--login-method google|microsoft|password`.")
 	}
-	token, err := c.login(cctx, oauthConfig, c.authorizeParams())
+	token, err := Login(cctx, oauthConfig, !c.Parent.DisablePopUp, c.authorizeParams()...)
+	if authErr, ok := errors.AsType[*AuthorizationError](err); ok && authErr.IsEmailNotVerified() {
+		result, verifyErr := c.emailVerificationRequired(err)
+		// Like a failed async operation: the result on stdout, then an error for the exit code.
+		if cctx.JSONOutput {
+			if err := cctx.Printer.PrintStructured(result, printer.StructuredOptions{}); err != nil {
+				return err
+			}
+		}
+		return verifyErr
+	}
 	if err != nil {
 		return fmt.Errorf("failed to login: %w", err)
 	}
@@ -86,6 +96,9 @@ const (
 	signupStatusReady = "ready"
 	// signupStatusExistingAccount: the user already had an account before this signup.
 	signupStatusExistingAccount = "existing_account"
+	// signupStatusEmailVerificationRequired: a new email + password user must
+	// verify their email, then run NextCommand. The command exits non-zero.
+	signupStatusEmailVerificationRequired = "email_verification_required"
 )
 
 // signupResult is the outcome of signup, printed as JSON with -o json. It's
@@ -93,23 +106,23 @@ const (
 // from an existing one.
 type signupResult struct {
 	Status string `json:"status"`
+	// NextCommand is the command to run to continue the signup, if any.
+	NextCommand string `json:"nextCommand,omitempty"`
 }
 
-// login runs the browser login. Auth0 denies a new email + password user until
-// they verify their email; signup is safe to rerun, so it asks them to do that,
-// logging in to the account they just created.
-func (c *CloudSignupCommand) login(cctx *CommandContext, config *oauth2.Config, authParams []oauth2.AuthCodeOption) (*oauth2.Token, error) {
-	token, err := Login(cctx, config, !c.Parent.DisablePopUp, authParams...)
-	var authErr *AuthorizationError
-	if errors.As(err, &authErr) && authErr.IsEmailNotVerified() {
-		rerun := "temporal cloud signup --login-method password"
-		if c.Email != "" {
-			rerun += " --email " + c.Email
-		}
-		rerun += " --resume"
-		return nil, fmt.Errorf("verify your email using the link we sent you, then run `%s`", rerun)
+// emailVerificationRequired returns the result and error for a login Auth0
+// denied because a new email + password user hasn't verified their email yet.
+// Signup is safe to rerun, so the next command resumes it, logging in to the
+// account they just created.
+func (c *CloudSignupCommand) emailVerificationRequired(loginErr error) (signupResult, error) {
+	next := "temporal cloud signup --login-method password"
+	if c.Email != "" {
+		next += " --email " + c.Email
 	}
-	return token, err
+	next += " --resume"
+	msg := fmt.Sprintf("Verify your email using the link we sent you, then run `%s`.", next)
+	return signupResult{Status: signupStatusEmailVerificationRequired, NextCommand: next},
+		NewFriendlyError(msg, loginErr)
 }
 
 // authorizeParams returns the Auth0 authorize parameters for the signup login.
@@ -141,9 +154,9 @@ func signupResultFor(waitErr error) (signupResult, error) {
 // signupRejectionMessages are what the user should do when the onboarding
 // service refuses the signup for a known reason.
 var signupRejectionMessages = map[string]string{
-	onboarding.ReasonTrialSignupUnavailable:  "sign-up from the CLI isn't available right now; try again later",
-	onboarding.ReasonBrowserSignupInProgress: "you have a sign-up in progress in the browser; finish it there, then run `temporal cloud login`",
-	onboarding.ReasonTrialSignupCancelled:    "your sign-up was cancelled; contact Temporal support",
+	onboarding.ReasonTrialSignupUnavailable:  "Sign-up from the CLI isn't available right now. Try again later.",
+	onboarding.ReasonBrowserSignupInProgress: "You have a sign-up in progress in the browser. Finish it there, then run `temporal cloud login`.",
+	onboarding.ReasonTrialSignupCancelled:    "Your sign-up was cancelled. Contact Temporal support.",
 }
 
 // signupRejectionError replaces a known signup refusal with a message saying

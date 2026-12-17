@@ -12,3 +12,9 @@ func SignupResultStatus(waitErr error) (string, error) {
 	result, err := signupResultFor(waitErr)
 	return result.Status, err
 }
+
+// SignupEmailVerificationRequired exposes CloudSignupCommand.emailVerificationRequired to tests.
+func SignupEmailVerificationRequired(c *CloudSignupCommand, loginErr error) (status, nextCommand string, err error) {
+	result, err := c.emailVerificationRequired(loginErr)
+	return result.Status, result.NextCommand, err
+}
